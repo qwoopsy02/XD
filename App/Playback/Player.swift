@@ -632,7 +632,7 @@ final class Player: ObservableObject {
         guard let track = current else { return }
         backend?.stop()
 
-        var chosen: PlaybackBackend = track.isSpatial ? avPlayer : engine
+        var chosen: PlaybackBackend = track.isSpatial || track.fileExtension == "opus" ? avPlayer : engine
         do {
             try chosen.load(track.url)
         } catch {

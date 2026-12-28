@@ -559,7 +559,7 @@ private enum WebPage {
     <div class="tools"><input id="filter" placeholder="Filter your library"><span class="muted" id="count"></span></div>
     <div id="list"></div></main>
     <script>
-    const allowed=/\\.(mp3|m4a|m4b|mp4|aac|alac|flac|wav|aif|aiff|caf|jpe?g|png|webp|heic|lrc)$/i;
+    const allowed=/\\.(mp3|m4a|m4b|mp4|aac|alac|flac|opus|wav|aif|aiff|caf|jpe?g|png|webp|heic|lrc)$/i;
     const enc=p=>p.split('/').map(encodeURIComponent).join('/');
     const size=b=>b>1e9?(b/1e9).toFixed(1)+' GB':b>1e6?(b/1e6).toFixed(1)+' MB':Math.round(b/1e3)+' KB';
     const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
