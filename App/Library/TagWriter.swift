@@ -49,20 +49,21 @@ enum TagWriteError: LocalizedError {
     }
 }
 
-/// Writes tags into the music files themselves (FLAC, MP3 and M4A), so the changes travel with
+/// Writes tags into the music files themselves (FLAC, MP3, M4A and Opus), so the changes travel with
 /// the file: other players, backups and Soulseek all see them.
 ///
 /// The edit is made on a copy. The copy is read back and checked (the new tags are there, the
 /// length is unchanged) before it replaces the original, so a failed edit never damages a song.
 /// The file keeps its date, so an edited song doesn't jump to the top of Recently Added.
 enum TagWriter {
-    private enum Format { case flac, mp3, mp4 }
+    private enum Format { case flac, mp3, mp4, opus }
 
     private static func format(of url: URL) -> Format? {
         switch url.pathExtension.lowercased() {
         case "flac": return .flac
         case "mp3": return .mp3
         case "m4a", "m4b", "mp4", "alac": return .mp4
+        case "opus": return .opus
         default: return nil
         }
     }
@@ -85,6 +86,7 @@ enum TagWriter {
             case .flac: try FLACTagWriter.write(changes, from: url, to: copy)
             case .mp3: try ID3TagWriter.write(changes, from: url, to: copy)
             case .mp4: try MP4TagWriter.write(changes, from: url, to: copy)
+            case .opus: try OpusTagWriter.write(changes, from: url, to: copy)
             }
         }.value
 
@@ -266,6 +268,236 @@ enum FLACTagWriter {
 
     private static func le32(_ value: Int) -> [UInt8] {
         [UInt8(value & 0xFF), UInt8(value >> 8 & 0xFF), UInt8(value >> 16 & 0xFF), UInt8(value >> 24 & 0xFF)]
+    }
+}
+
+// MARK: - Opus (Ogg OpusTags)
+
+/// Rewrites the OpusTags packet, preserving every other Ogg packet and recalculating page checksums.
+enum OpusTagWriter {
+    private struct Page {
+        let flags: UInt8
+        let granule: UInt64
+        let serial: UInt32
+        let sequence: UInt32
+        let lacing: [UInt8]
+        let payload: [UInt8]
+    }
+
+    private static let maximumPacketSize = 16 * 1024 * 1024
+    private static let keys: [TagField: [String]] = [
+        .title: ["TITLE"], .artist: ["ARTIST"], .albumArtist: ["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"],
+        .album: ["ALBUM"], .track: ["TRACKNUMBER", "TRACK"], .disc: ["DISCNUMBER", "DISC"],
+        .year: ["DATE", "YEAR"],
+    ]
+    private static let newKey: [TagField: String] = [
+        .title: "TITLE", .artist: "ARTIST", .albumArtist: "ALBUMARTIST", .album: "ALBUM",
+        .track: "TRACKNUMBER", .disc: "DISCNUMBER", .year: "DATE",
+    ]
+    private static let crcTable: [UInt32] = (0..<256).map { index in
+        var value = UInt32(index) << 24
+        for _ in 0..<8 {
+            value = value & 0x8000_0000 == 0 ? value << 1 : (value << 1) ^ 0x04C1_1DB7
+        }
+        return value
+    }
+
+    static func write(_ changes: TagChanges, from source: URL, to destination: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+
+        guard let first = try readPage(input), first.flags & 0x02 != 0 else { throw TagWriteError.unreadable }
+        var expectedInputSequence = first.sequence
+        var pendingPage: Page? = first
+        var packet: [UInt8] = []
+        var packetIndex = 0
+        var headPacket: [UInt8]?
+        var comments: OpusCommentPacket?
+        var headerEnd: Page?
+        var foundTags = false
+        var tailLacing: [UInt8] = []
+        var tailPayload: [UInt8] = []
+
+        while !foundTags {
+            let page: Page
+            if let pending = pendingPage {
+                page = pending
+                pendingPage = nil
+            } else {
+                guard let next = try readPage(input) else { throw TagWriteError.unreadable }
+                page = next
+            }
+            guard page.serial == first.serial, page.sequence == expectedInputSequence else {
+                throw TagWriteError.unsupported("chained or multiplexed Ogg Opus streams")
+            }
+            expectedInputSequence &+= 1
+
+            var payloadOffset = 0
+            var tagCompletedAt: Int?
+            for (index, segment) in page.lacing.enumerated() {
+                let length = Int(segment)
+                guard packet.count + length <= maximumPacketSize,
+                      payloadOffset + length <= page.payload.count else { throw TagWriteError.unreadable }
+                packet.append(contentsOf: page.payload[payloadOffset..<(payloadOffset + length)])
+                payloadOffset += length
+                guard length < 255 else { continue }
+
+                if packetIndex == 0 {
+                    guard packet.starts(with: Array("OpusHead".utf8)) else { throw TagWriteError.unsupported("this Ogg file isn't Opus") }
+                    headPacket = packet
+                } else if packetIndex == 1 {
+                    guard let parsed = OpusCommentPacket.parse(packet) else { throw TagWriteError.unreadable }
+                    comments = parsed
+                    foundTags = true
+                    tagCompletedAt = index
+                    break
+                }
+                packetIndex += 1
+                packet.removeAll(keepingCapacity: true)
+            }
+
+            if let tagCompletedAt {
+                let consumedPayload = page.lacing.prefix(tagCompletedAt + 1).reduce(0) { $0 + Int($1) }
+                tailLacing = Array(page.lacing.dropFirst(tagCompletedAt + 1))
+                tailPayload = Array(page.payload.dropFirst(consumedPayload))
+                headerEnd = page
+            }
+        }
+
+        guard let headPacket, var comments, let headerEnd else { throw TagWriteError.unreadable }
+        for field in TagField.allCases {
+            guard let raw = changes[field] else { continue }
+            var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fieldKeys = Set(keys[field]!)
+            if field == .track || field == .disc {
+                let old = comments.comments.lazy.compactMap { comment -> String? in
+                    let text = String(decoding: comment, as: UTF8.self)
+                    guard let equals = text.firstIndex(of: "="),
+                          fieldKeys.contains(text[..<equals].uppercased()) else { return nil }
+                    return String(text[text.index(after: equals)...])
+                }.first
+                value = TagWriter.keepingTotal(value, old: old)
+            }
+            comments.comments.removeAll { comment in
+                let text = String(decoding: comment, as: UTF8.self)
+                guard let equals = text.firstIndex(of: "=") else { return false }
+                return fieldKeys.contains(text[..<equals].uppercased())
+            }
+            if !value.isEmpty { comments.comments.append(Array("\(newKey[field]!)=\(value)".utf8)) }
+        }
+        guard let tagsPacket = comments.serialized(), tagsPacket.count <= maximumPacketSize else {
+            throw TagWriteError.unreadable
+        }
+
+        let output = try TagWriter.makeOutput(destination)
+        defer { try? output.close() }
+        var outputSequence = first.sequence
+        let headLacing = packetLacing(headPacket)
+        guard headLacing.count <= 255 else { throw TagWriteError.unreadable }
+        try writePage(output, flags: 0x02, granule: 0, serial: first.serial, sequence: outputSequence,
+                      lacing: headLacing, payload: headPacket)
+        outputSequence &+= 1
+
+        let tagLacing = packetLacing(tagsPacket)
+        var lacingOffset = 0
+        var packetOffset = 0
+        let endFlags = headerEnd.flags
+        while lacingOffset < tagLacing.count {
+            let end = min(lacingOffset + 255, tagLacing.count)
+            let segments = Array(tagLacing[lacingOffset..<end])
+            let payloadSize = segments.reduce(0) { $0 + Int($1) }
+            let payload = Array(tagsPacket[packetOffset..<(packetOffset + payloadSize)])
+            let isLastTagPage = end == tagLacing.count
+            var flags: UInt8 = lacingOffset == 0 ? 0 : 0x01
+            if isLastTagPage, tailLacing.isEmpty, endFlags & 0x04 != 0 { flags |= 0x04 }
+            try writePage(output, flags: flags, granule: isLastTagPage ? 0 : .max,
+                          serial: first.serial, sequence: outputSequence, lacing: segments, payload: payload)
+            outputSequence &+= 1
+            lacingOffset = end
+            packetOffset += payloadSize
+        }
+
+        if !tailLacing.isEmpty {
+            let granule = tailLacing.contains(where: { $0 < 255 }) ? headerEnd.granule : UInt64.max
+            try writePage(output, flags: endFlags & 0x04, granule: granule, serial: first.serial,
+                          sequence: outputSequence, lacing: tailLacing, payload: tailPayload)
+            outputSequence &+= 1
+        }
+
+        if endFlags & 0x04 != 0 {
+            try TagWriter.copy(input, from: input.offset(), to: output)
+            return
+        }
+        while let page = try readPage(input) {
+            guard page.serial == first.serial, page.sequence == expectedInputSequence else {
+                throw TagWriteError.unsupported("chained or multiplexed Ogg Opus streams")
+            }
+            expectedInputSequence &+= 1
+            try writePage(output, flags: page.flags, granule: page.granule, serial: page.serial,
+                          sequence: outputSequence, lacing: page.lacing, payload: page.payload)
+            outputSequence &+= 1
+            if page.flags & 0x04 != 0 {
+                try TagWriter.copy(input, from: input.offset(), to: output)
+                return
+            }
+        }
+    }
+
+    private static func packetLacing(_ packet: [UInt8]) -> [UInt8] {
+        var result: [UInt8] = []
+        var remaining = packet.count
+        while remaining >= 255 {
+            result.append(255)
+            remaining -= 255
+        }
+        result.append(UInt8(remaining))
+        return result
+    }
+
+    private static func readPage(_ handle: FileHandle) throws -> Page? {
+        let header = try handle.read(upToCount: 27) ?? Data()
+        if header.isEmpty { return nil }
+        guard header.count == 27, Array(header[0..<4]) == Array("OggS".utf8), header[4] == 0 else {
+            throw TagWriteError.unreadable
+        }
+        let segmentCount = Int(header[26])
+        let lacingData = try handle.read(upToCount: segmentCount) ?? Data()
+        guard lacingData.count == segmentCount else { throw TagWriteError.unreadable }
+        let lacing = Array(lacingData)
+        let payloadSize = lacing.reduce(0) { $0 + Int($1) }
+        let payloadData = try handle.read(upToCount: payloadSize) ?? Data()
+        guard payloadData.count == payloadSize else { throw TagWriteError.unreadable }
+        return Page(flags: header[5], granule: readLE64(header, 6), serial: readLE32(header, 14),
+                    sequence: readLE32(header, 18), lacing: lacing, payload: Array(payloadData))
+    }
+
+    private static func readLE32(_ bytes: Data, _ offset: Int) -> UInt32 {
+        UInt32(bytes[offset]) | UInt32(bytes[offset + 1]) << 8
+            | UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 3]) << 24
+    }
+
+    private static func readLE64(_ bytes: Data, _ offset: Int) -> UInt64 {
+        (0..<8).reduce(UInt64(0)) { $0 | UInt64(bytes[offset + $1]) << ($1 * 8) }
+    }
+
+    private static func writePage(_ output: FileHandle, flags: UInt8, granule: UInt64, serial: UInt32,
+                                  sequence: UInt32, lacing: [UInt8], payload: [UInt8]) throws {
+        guard lacing.count <= 255, lacing.reduce(0, { $0 + Int($1) }) == payload.count else {
+            throw TagWriteError.unreadable
+        }
+        var bytes = Array("OggS".utf8) + [0, flags]
+        for byte in 0..<8 { bytes.append(UInt8(truncatingIfNeeded: granule >> (byte * 8))) }
+        for byte in 0..<4 { bytes.append(UInt8(truncatingIfNeeded: serial >> (byte * 8))) }
+        for byte in 0..<4 { bytes.append(UInt8(truncatingIfNeeded: sequence >> (byte * 8))) }
+        bytes += [0, 0, 0, 0, UInt8(lacing.count)] + lacing + payload
+
+        var checksum: UInt32 = 0
+        for byte in bytes {
+            let index = Int(((checksum >> 24) ^ UInt32(byte)) & 0xFF)
+            checksum = (checksum << 8) ^ crcTable[index]
+        }
+        for byte in 0..<4 { bytes[22 + byte] = UInt8(truncatingIfNeeded: checksum >> (byte * 8)) }
+        try output.write(contentsOf: Data(bytes))
     }
 }
 

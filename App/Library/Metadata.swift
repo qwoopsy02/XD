@@ -43,6 +43,7 @@ enum MetadataReader {
                 info.trackNumber = opus.trackNumber ?? info.trackNumber
                 info.discNumber = opus.discNumber ?? info.discNumber
                 info.year = opus.year ?? info.year
+                if opus.duration > 0 { info.duration = opus.duration }
                 info.musicBrainzAlbumID = opus.musicBrainzAlbumID ?? info.musicBrainzAlbumID
             }
         }
@@ -183,31 +184,53 @@ enum OpusTagReader {
 
         var packet: [UInt8] = []
         var packetIndex = 0
+        var serial: UInt32?
+        var preSkip: UInt64?
+        var lastGranule: UInt64?
+        var info: TrackInfo?
         while let header = readExactly(handle, count: 27) {
             guard Array(header[0..<4]) == Array("OggS".utf8), header[4] == 0 else { return nil }
+            let pageSerial = readUInt32(header, 14)
+            if let serial, serial != pageSerial { break }
+            serial = pageSerial
+            let granule = readUInt64(header, 6)
+            if granule != .max { lastGranule = granule }
+
             let segmentCount = Int(header[26])
             guard let lacing = readExactly(handle, count: segmentCount) else { return nil }
             let payloadSize = lacing.reduce(0) { $0 + Int($1) }
-            guard let payload = readExactly(handle, count: payloadSize) else { return nil }
+            if info == nil {
+                guard let payload = readExactly(handle, count: payloadSize) else { return nil }
+                var offset = 0
+                for segment in lacing {
+                    let length = Int(segment)
+                    guard packet.count + length <= maximumPacketSize, offset + length <= payload.count else { return nil }
+                    packet.append(contentsOf: payload[offset..<(offset + length)])
+                    offset += length
+                    guard length < 255 else { continue }
 
-            var offset = 0
-            for segment in lacing {
-                let length = Int(segment)
-                guard packet.count + length <= maximumPacketSize, offset + length <= payload.count else { return nil }
-                packet.append(contentsOf: payload[offset..<(offset + length)])
-                offset += length
-                guard length < 255 else { continue }
-
-                if packetIndex == 0 {
-                    guard packet.starts(with: Array("OpusHead".utf8)) else { return nil }
-                } else if packetIndex == 1 {
-                    return parseTags(packet)
+                    if packetIndex == 0 {
+                        guard packet.starts(with: Array("OpusHead".utf8)), packet.count >= 12 else { return nil }
+                        preSkip = UInt64(packet[10]) | UInt64(packet[11]) << 8
+                    } else if packetIndex == 1 {
+                        guard let comments = OpusCommentPacket.parse(packet) else { return nil }
+                        info = comments.trackInfo
+                    }
+                    packetIndex += 1
+                    packet.removeAll(keepingCapacity: true)
+                    if info != nil { break }
                 }
-                packetIndex += 1
-                packet.removeAll(keepingCapacity: true)
+            } else if payloadSize > 0 {
+                guard let offset = try? handle.offset(),
+                      (try? handle.seek(toOffset: offset + UInt64(payloadSize))) != nil else { return nil }
             }
+            if header[5] & 0x04 != 0 { break }
         }
-        return nil
+        guard var info else { return nil }
+        if let lastGranule, let preSkip, lastGranule > preSkip {
+            info.duration = Double(lastGranule - preSkip) / 48_000
+        }
+        return info
     }
 
     private static func readExactly(_ handle: FileHandle, count: Int) -> [UInt8]? {
@@ -215,33 +238,58 @@ enum OpusTagReader {
         return Array(data)
     }
 
-    private static func parseTags(_ packet: [UInt8]) -> TrackInfo? {
+    private static func readUInt32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+        UInt32(bytes[offset]) | UInt32(bytes[offset + 1]) << 8
+            | UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 3]) << 24
+    }
+
+    private static func readUInt64(_ bytes: [UInt8], _ offset: Int) -> UInt64 {
+        (0..<8).reduce(UInt64(0)) { $0 | UInt64(bytes[offset + $1]) << ($1 * 8) }
+    }
+}
+
+/// The vendor and comments in an OpusTags packet. Keeping raw comment bytes preserves tags this
+/// app doesn't edit, including embedded artwork.
+struct OpusCommentPacket {
+    var vendor: [UInt8]
+    var comments: [[UInt8]]
+    var trailing: [UInt8]
+
+    static func parse(_ packet: [UInt8]) -> OpusCommentPacket? {
         guard packet.starts(with: Array("OpusTags".utf8)) else { return nil }
         var offset = 8
 
         func readLength() -> Int? {
             guard offset + 4 <= packet.count else { return nil }
-            let length = Int(packet[offset]) | Int(packet[offset + 1]) << 8
-                | Int(packet[offset + 2]) << 16 | Int(packet[offset + 3]) << 24
+            let length = UInt32(packet[offset]) | UInt32(packet[offset + 1]) << 8
+                | UInt32(packet[offset + 2]) << 16 | UInt32(packet[offset + 3]) << 24
             offset += 4
-            return length
+            return Int(length)
         }
 
-        guard let vendorLength = readLength(), vendorLength >= 0, offset + vendorLength <= packet.count else { return nil }
+        guard let vendorLength = readLength(), vendorLength <= packet.count - offset else { return nil }
+        let vendor = Array(packet[offset..<(offset + vendorLength)])
         offset += vendorLength
-        guard let count = readLength(), count >= 0, count <= (packet.count - offset) / 4 else { return nil }
+        guard let count = readLength(), count <= (packet.count - offset) / 4 else { return nil }
 
-        var tags: [String: String] = [:]
+        var comments: [[UInt8]] = []
         for _ in 0..<count {
-            guard let length = readLength(), length >= 0, offset + length <= packet.count else { return nil }
-            let comment = String(decoding: packet[offset..<(offset + length)], as: UTF8.self)
+            guard let length = readLength(), length <= packet.count - offset else { return nil }
+            comments.append(Array(packet[offset..<(offset + length)]))
             offset += length
-            guard let equals = comment.firstIndex(of: "=") else { continue }
-            let key = comment[..<equals].uppercased()
-            let value = comment[comment.index(after: equals)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return OpusCommentPacket(vendor: vendor, comments: comments, trailing: Array(packet[offset...]))
+    }
+
+    var trackInfo: TrackInfo {
+        var tags: [String: String] = [:]
+        for comment in comments {
+            let text = String(decoding: comment, as: UTF8.self)
+            guard let equals = text.firstIndex(of: "=") else { continue }
+            let key = text[..<equals].uppercased()
+            let value = text[text.index(after: equals)...].trimmingCharacters(in: .whitespacesAndNewlines)
             if tags[key] == nil, !value.isEmpty { tags[key] = value }
         }
-
         func first(_ keys: [String]) -> String? { keys.lazy.compactMap { tags[$0] }.first }
         var info = TrackInfo()
         info.title = first(["TITLE"])
@@ -253,6 +301,28 @@ enum OpusTagReader {
         info.year = MetadataReader.leadingNumber(first(["DATE", "YEAR"]))
         info.musicBrainzAlbumID = first(["MUSICBRAINZ_ALBUMID"])
         return info
+    }
+
+    func serialized() -> [UInt8]? {
+        guard vendor.count <= Int(UInt32.max), comments.count <= Int(UInt32.max),
+              comments.allSatisfy({ $0.count <= Int(UInt32.max) }) else { return nil }
+        var packet = Array("OpusTags".utf8)
+
+        func appendLength(_ value: Int, to packet: inout [UInt8]) {
+            let length = UInt32(value)
+            packet += [UInt8(length & 0xFF), UInt8(length >> 8 & 0xFF),
+                       UInt8(length >> 16 & 0xFF), UInt8(length >> 24 & 0xFF)]
+        }
+
+        appendLength(vendor.count, to: &packet)
+        packet += vendor
+        appendLength(comments.count, to: &packet)
+        for comment in comments {
+            appendLength(comment.count, to: &packet)
+            packet += comment
+        }
+        packet += trailing
+        return packet
     }
 }
 

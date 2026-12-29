@@ -661,8 +661,10 @@ final class Player {
     }
 
     func seek(to seconds: Double) {
-        backend?.seek(to: seconds)
-        clock.position = seconds
+        guard seconds.isFinite else { return }
+        let target = max(seconds, 0)
+        backend?.seek(to: duration > 0 ? min(target, duration) : target)
+        clock.position = duration > 0 ? min(target, duration) : target
         updateNowPlaying()
     }
 
@@ -725,7 +727,14 @@ final class Player {
         backend = chosen
         isSpatialPlayback = chosen === avPlayer
         clock.position = 0
-        duration = chosen.duration > 0 ? chosen.duration : track.duration
+        if track.fileExtension == "opus", track.duration.isFinite, track.duration > 0 {
+            // Opus' Ogg granule position is more reliable than AVPlayer's reported duration.
+            duration = track.duration
+        } else if chosen.duration.isFinite, chosen.duration > 0 {
+            duration = chosen.duration
+        } else {
+            duration = track.duration.isFinite ? max(track.duration, 0) : 0
+        }
         listened = 0
         startedAt = Date()
         scrobbled = false
@@ -869,7 +878,18 @@ final class Player {
                     stats?.recordPlay(track, album: album)
                 }
             }
-            if duration <= 0, backend.duration > 0 { duration = backend.duration }
+            let measuredDuration = backend.duration
+            if measuredDuration.isFinite, measuredDuration > 0 {
+                if current?.fileExtension == "opus" {
+                    if duration <= 0 {
+                        duration = measuredDuration
+                        updateNowPlaying()
+                    }
+                } else if duration <= 0 || abs(duration - measuredDuration) > 0.5 {
+                    duration = measuredDuration
+                    updateNowPlaying()
+                }
+            }
         } else if timer != nil {
             timer?.invalidate()
             timer = nil

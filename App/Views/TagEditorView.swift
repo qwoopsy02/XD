@@ -131,7 +131,7 @@ struct TagEditorView: View {
     private var footer: some View {
         let skipped = tracks.count - editable.count
         if editable.isEmpty {
-            Text("\(tracks.first?.fileExtension.uppercased() ?? "These") files can't be edited. Edit Info works with FLAC, MP3 and M4A.")
+            Text("\(tracks.first?.fileExtension.uppercased() ?? "These") files can't be edited. Edit Info works with FLAC, MP3, M4A and Opus.")
         } else if isAlbum {
             Text("Saved into all \(editable.count) songs' files. \"Mixed\" fields keep each song's own value."
                  + (skipped > 0 ? " \(skipped) song\(skipped == 1 ? "" : "s") in other formats can't be edited." : ""))

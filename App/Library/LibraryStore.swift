@@ -62,7 +62,7 @@ final class LibraryStore {
 
     nonisolated private static var cacheURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("library-cache-v3.json")  // v3: reads Opus tags, forces one re-read
+            .appendingPathComponent("library-cache-v4.json")  // v4: reads Opus granule duration, forces one re-read
     }
 
     nonisolated static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "mp4", "aac", "alac", "flac", "opus", "wav", "aif", "aiff", "caf"]

@@ -329,7 +329,8 @@ final class AVPlayerBackend: PlaybackBackend {
 
     var duration: Double {
         guard let duration = player.currentItem?.duration, duration.isNumeric else { return 0 }
-        return duration.seconds
+        let seconds = duration.seconds
+        return seconds.isFinite && seconds > 0 ? seconds : 0
     }
 
     var currentTime: Double {
@@ -365,6 +366,7 @@ final class AVPlayerBackend: PlaybackBackend {
     func pause() { player.pause() }
 
     func seek(to seconds: Double) {
+        guard seconds.isFinite, seconds >= 0 else { return }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 

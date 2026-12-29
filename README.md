@@ -14,7 +14,7 @@
 
 A native Soulseek client and music player for iOS. Search the Soulseek network, download straight to the phone, and play from a local library. No server or desktop client in between.
 
-- **Library:** albums and loose songs in a 2-column grid, A–Z side scrubber, Songs, Artists and Playlists views, favourites, multi-select, and import from Files or other apps. Imported music uses its embedded album tags (including Opus comments) to build separate albums; untagged loose imports stay as songs rather than one "Imported" album.
+- **Library:** albums and loose songs in a 2-column grid, A–Z side scrubber, Songs, Artists and Playlists views, favourites, multi-select, and import from Files or other apps. Imported music uses its embedded album tags (including Opus comments) to build separate albums; untagged loose imports stay as songs rather than one "Imported" album. Edit Info and retag/move/merge actions also write updated tags into Opus files.
 - **Playlists:** your own (reorder, rename, .m3u8 import/export), plus Favorite Songs and Most Played.
 - **Home:** Apple Music-style shelves for trending songs, the top 100, recent releases and recently played, with one-tap downloads from Soulseek.
 - **Spotify, Apple Music and YouTube Music import:** rebuild a Spotify playlist or your Liked Songs, an Apple Music playlist, or a YouTube Music playlist link from your library, downloading what's missing from Soulseek in the original order.

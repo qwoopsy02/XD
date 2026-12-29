@@ -101,7 +101,7 @@ struct AlbumRequestSheet: View {
         if let first = failed.first {
             return "\(leftOut.count) song\(leftOut.count == 1 ? "" : "s") didn't move. “\(first.0.title)”: \(first.1.localizedDescription)"
         }
-        return "\(leftOut.count) song\(leftOut.count == 1 ? "" : "s") didn't move. Only FLAC, MP3 and M4A files can be retagged."
+        return "\(leftOut.count) song\(leftOut.count == 1 ? "" : "s") didn't move. Only FLAC, MP3, M4A and Opus files can be retagged."
     }
 }
 
