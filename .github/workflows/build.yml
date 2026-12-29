@@ -38,7 +38,7 @@ jobs:
     name: Build and publish IPA
     needs: test
     # Intel Macs while GitHub's Apple-chip ones are out of capacity (Nov 2026); back to macos-15 later.
-    runs-on: macos-26-intel
+    runs-on: macos-15
     permissions:
       contents: write
     steps:
