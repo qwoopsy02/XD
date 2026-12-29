@@ -190,6 +190,14 @@ actor LyricsService {
     private struct Stored: Codable {
         var entry: Entry?
         var fetched: Date
+        var lookup: Lookup?
+    }
+
+    private struct Lookup: Codable, Equatable {
+        var title: String
+        var artist: String
+        var album: String?
+        var duration: Int
     }
 
     private let directory: URL = {
@@ -237,9 +245,11 @@ actor LyricsService {
                 saveTo lrcFile: URL? = nil, only: LyricsSource? = nil,
                 onProgress: @escaping @MainActor ([LyricsSource: LyricsSourceStatus]) -> Void = { _ in }) async -> Lyrics? {
         let file = directory.appendingPathComponent(MD5.hex(cacheKey) + ".json")
+        let lookup = Lookup(title: title, artist: artist, album: album, duration: Int(duration.rounded()))
         if only == nil, let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(Stored.self, from: data) {
             // Misses are retried after a few days in case someone has added the song since.
-            if stored.entry != nil || Date().timeIntervalSince(stored.fetched) < 3 * 86_400 {
+            if stored.lookup == lookup,
+               (stored.entry != nil || Date().timeIntervalSince(stored.fetched) < 3 * 86_400) {
                 return Self.lyrics(from: stored.entry)
             }
         }
@@ -284,12 +294,12 @@ actor LyricsService {
             if let lrc {
                 save(lrc, from: source, to: lrcFile)
             } else if let entry, only == nil {
-                remember(entry, in: file)  // Instrumental: nothing to save as a file.
+                remember(entry, in: file, lookup: lookup)  // Instrumental: nothing to save as a file.
             }
             return lyrics
         }
         if outcomes.values.contains(where: { if case .failed = $0 { return true }; return false }) { return nil }
-        if only == nil { remember(nil, in: file) }
+        if only == nil { remember(nil, in: file, lookup: lookup) }
         return .notFound
     }
 
@@ -586,8 +596,8 @@ actor LyricsService {
         return romaji
     }
 
-    private func remember(_ entry: Entry?, in file: URL) {
-        if let data = try? JSONEncoder().encode(Stored(entry: entry, fetched: Date())) {
+    private func remember(_ entry: Entry?, in file: URL, lookup: Lookup) {
+        if let data = try? JSONEncoder().encode(Stored(entry: entry, fetched: Date(), lookup: lookup)) {
             try? data.write(to: file, options: .atomic)
         }
     }

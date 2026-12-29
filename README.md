@@ -14,12 +14,12 @@
 
 A native Soulseek client and music player for iOS. Search the Soulseek network, download straight to the phone, and play from a local library. No server or desktop client in between.
 
-- **Library:** albums and loose songs in a 2-column grid, A–Z side scrubber, Songs, Artists and Playlists views, favourites, multi-select, and import from Files or other apps.
+- **Library:** albums and loose songs in a 2-column grid, A–Z side scrubber, Songs, Artists and Playlists views, favourites, multi-select, and import from Files or other apps. Imported music uses its embedded album tags (including Opus comments) to build separate albums; untagged loose imports stay as songs rather than one "Imported" album.
 - **Playlists:** your own (reorder, rename, .m3u8 import/export), plus Favorite Songs and Most Played.
 - **Home:** Apple Music-style shelves for trending songs, the top 100, recent releases and recently played, with one-tap downloads from Soulseek.
 - **Spotify, Apple Music and YouTube Music import:** rebuild a Spotify playlist or your Liked Songs, an Apple Music playlist, or a YouTube Music playlist link from your library, downloading what's missing from Soulseek in the original order.
 - **Artwork:** a cover you picked (Photos, Files, or Find Cover Online's top five from Apple Music, Deezer and MusicBrainz), then cover files from the album folder, then art embedded in the music, then an online lookup (Apple Music, then Deezer and MusicBrainz). Album downloads fetch the folder's cover (and any .lrc lyrics) from the peer too.
-- **Player:** Apple Music-style full screen with synced lyrics (a .lrc next to the song, else LRCLIB, or pick them yourself with Find Lyrics), queue editing, shuffle and repeat, playback speed, AirPlay, and the Liquid Glass mini player on iOS 26+.
+- **Player:** Apple Music-style full screen with synced lyrics (a .lrc next to the song, else LRCLIB, or pick them yourself with Find Lyrics). Lyrics lookup misses are retried when a song's embedded lookup metadata changes. Also includes queue editing, shuffle and repeat, playback speed, AirPlay, and the Liquid Glass mini player on iOS 26+.
 - **Autoplay:** when the queue ends, similar songs keep playing (similar songs and artists from Deezer, no account needed; else the same artist, most played or random). Picks you don't have get a Download button (or download on their own, if you turn that on) and play once they're downloaded from Soulseek.
 - **Sound:** a 10-band graphic EQ with presets, a parametric EQ that loads your headphones' AutoEQ profile, and a bit-perfect mode for USB DACs. Multichannel and Dolby Atmos files play through AVPlayer with spatial audio instead, with no EQ.
 - **Transfers:** multi-select retry/cancel/clear/delete, a Live Activity, Seeding Mode, and Wi-Fi Transfer from a computer's browser.
