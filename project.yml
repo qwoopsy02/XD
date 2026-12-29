@@ -62,6 +62,8 @@ targets:
               - public.mpeg-4-audio
               - com.apple.m4a-audio
               - org.xiph.flac
+              - public.opus-audio
+              - org.xiph.opus
               - com.microsoft.waveform-audio
               - public.aiff-audio
               - public.aifc-audio

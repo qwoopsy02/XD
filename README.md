@@ -356,7 +356,7 @@ iOS apps can't usefully accept incoming connections: no port forwarding on mobil
 - **Peers who are also firewalled** can't exchange anything with us. Their results never arrive, so you won't see them.
 - **Background:** transfers stall when iOS suspends the app. Playing music keeps the app alive (background audio mode), so downloads continue while you listen. Partial files are kept in Application Support/Incomplete, and retrying resumes from where the transfer stopped.
 - **Sharing back:** downloaded music is shared under a virtual `colon3\…` folder. colon3 answers browse requests and serves uploads one at a time, but only to peers it can connect to directly. The distributed search network is not joined, so other users' searches won't find your files.
-- **Formats:** "Playable formats only" (on by default) hides what AVPlayer can't decode on iOS: Ogg Vorbis, Opus outside CAF, WMA, APE.
+- **Formats:** "Playable formats only" (on by default) hides what AVPlayer can't decode on iOS: Ogg Vorbis, WMA, APE. Opus (`.opus`) files are supported.
 
 Protocol details follow Nicotine+'s [`SLSKPROTOCOL.md`](https://github.com/nicotine-plus/nicotine-plus/blob/master/doc/SLSKPROTOCOL.md). The client logs in with major version 177, which the doc reserves for experimental clients.
 

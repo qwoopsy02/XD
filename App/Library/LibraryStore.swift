@@ -65,7 +65,7 @@ final class LibraryStore {
             .appendingPathComponent("library-cache-v2.json")  // v2: adds MusicBrainz IDs, forces one re-read
     }
 
-    nonisolated static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "mp4", "aac", "alac", "flac", "wav", "aif", "aiff", "caf"]
+    nonisolated static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "mp4", "aac", "alac", "flac", "opus", "wav", "aif", "aiff", "caf"]
     nonisolated static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "heic"]
     /// Files that travel with the music but aren't songs: covers and synced lyrics.
     nonisolated static let sidecarExtensions: Set<String> = imageExtensions.union(["lrc"])
@@ -705,7 +705,7 @@ final class LibraryStore {
     }
 
     nonisolated static let importableTypes: [UTType] = [.audio, .mp3, .mpeg4Audio, .wav, .aiff, .folder]
-        + [UTType(filenameExtension: "flac"), UTType(filenameExtension: "lrc")].compactMap { $0 }
+        + [UTType(filenameExtension: "flac"), UTType(filenameExtension: "opus"), UTType(filenameExtension: "lrc")].compactMap { $0 }
 }
 
 struct CachedEntry: Codable, Sendable, Equatable {

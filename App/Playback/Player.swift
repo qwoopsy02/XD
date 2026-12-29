@@ -712,7 +712,7 @@ final class Player {
         // and restarting the engine on every change left a few milliseconds of the old song in
         // its buffers, heard as a stutter before the new one started, and took longer.) Only a
         // switch to the other backend stops the old one.
-        var chosen: PlaybackBackend = track.isSpatial ? avPlayer : engine
+        var chosen: PlaybackBackend = track.isSpatial || track.fileExtension == "opus" ? avPlayer : engine
         do {
             try chosen.load(track.url)
         } catch {
