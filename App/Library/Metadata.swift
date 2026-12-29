@@ -13,7 +13,7 @@ struct TrackInfo: Codable, Equatable {
     var duration: Double = 0
     var isSpatial = false
     var hasEmbeddedArt = false
-    /// MusicBrainz release ID, written by Picard and most taggers (FLAC only for now).
+    /// MusicBrainz release ID, written by Picard and most taggers.
     var musicBrainzAlbumID: String?
 }
 
@@ -35,6 +35,16 @@ enum MetadataReader {
             info.musicBrainzAlbumID = flac.tags["MUSICBRAINZ_ALBUMID"]
         } else {
             info = await readWithAVFoundation(url: url)
+            if url.pathExtension.lowercased() == "opus", let opus = OpusTagReader.read(url: url) {
+                info.title = opus.title ?? info.title
+                info.artist = opus.artist ?? info.artist
+                info.albumArtist = opus.albumArtist ?? info.albumArtist
+                info.album = opus.album ?? info.album
+                info.trackNumber = opus.trackNumber ?? info.trackNumber
+                info.discNumber = opus.discNumber ?? info.discNumber
+                info.year = opus.year ?? info.year
+                info.musicBrainzAlbumID = opus.musicBrainzAlbumID ?? info.musicBrainzAlbumID
+            }
         }
 
         // Filename fallbacks: "01 - Title.mp3", "1-03 Title.flac", "03. Title.m4a"
@@ -160,6 +170,89 @@ enum MetadataReader {
         }
         let title = rest.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
         return (number, title.isEmpty ? name : title)
+    }
+}
+
+/// Reads OpusTags from the Ogg stream; AVFoundation doesn't consistently expose Vorbis comments.
+enum OpusTagReader {
+    private static let maximumPacketSize = 16 * 1024 * 1024
+
+    static func read(url: URL) -> TrackInfo? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+
+        var packet: [UInt8] = []
+        var packetIndex = 0
+        while let header = readExactly(handle, count: 27) {
+            guard Array(header[0..<4]) == Array("OggS".utf8), header[4] == 0 else { return nil }
+            let segmentCount = Int(header[26])
+            guard let lacing = readExactly(handle, count: segmentCount) else { return nil }
+            let payloadSize = lacing.reduce(0) { $0 + Int($1) }
+            guard let payload = readExactly(handle, count: payloadSize) else { return nil }
+
+            var offset = 0
+            for segment in lacing {
+                let length = Int(segment)
+                guard packet.count + length <= maximumPacketSize, offset + length <= payload.count else { return nil }
+                packet.append(contentsOf: payload[offset..<(offset + length)])
+                offset += length
+                guard length < 255 else { continue }
+
+                if packetIndex == 0 {
+                    guard packet.starts(with: Array("OpusHead".utf8)) else { return nil }
+                } else if packetIndex == 1 {
+                    return parseTags(packet)
+                }
+                packetIndex += 1
+                packet.removeAll(keepingCapacity: true)
+            }
+        }
+        return nil
+    }
+
+    private static func readExactly(_ handle: FileHandle, count: Int) -> [UInt8]? {
+        guard let data = try? handle.read(upToCount: count), data.count == count else { return nil }
+        return Array(data)
+    }
+
+    private static func parseTags(_ packet: [UInt8]) -> TrackInfo? {
+        guard packet.starts(with: Array("OpusTags".utf8)) else { return nil }
+        var offset = 8
+
+        func readLength() -> Int? {
+            guard offset + 4 <= packet.count else { return nil }
+            let length = Int(packet[offset]) | Int(packet[offset + 1]) << 8
+                | Int(packet[offset + 2]) << 16 | Int(packet[offset + 3]) << 24
+            offset += 4
+            return length
+        }
+
+        guard let vendorLength = readLength(), vendorLength >= 0, offset + vendorLength <= packet.count else { return nil }
+        offset += vendorLength
+        guard let count = readLength(), count >= 0, count <= (packet.count - offset) / 4 else { return nil }
+
+        var tags: [String: String] = [:]
+        for _ in 0..<count {
+            guard let length = readLength(), length >= 0, offset + length <= packet.count else { return nil }
+            let comment = String(decoding: packet[offset..<(offset + length)], as: UTF8.self)
+            offset += length
+            guard let equals = comment.firstIndex(of: "=") else { continue }
+            let key = comment[..<equals].uppercased()
+            let value = comment[comment.index(after: equals)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if tags[key] == nil, !value.isEmpty { tags[key] = value }
+        }
+
+        func first(_ keys: [String]) -> String? { keys.lazy.compactMap { tags[$0] }.first }
+        var info = TrackInfo()
+        info.title = first(["TITLE"])
+        info.artist = first(["ARTIST"])
+        info.albumArtist = first(["ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"])
+        info.album = first(["ALBUM"])
+        info.trackNumber = MetadataReader.leadingNumber(first(["TRACKNUMBER", "TRACK"]))
+        info.discNumber = MetadataReader.leadingNumber(first(["DISCNUMBER", "DISC"]))
+        info.year = MetadataReader.leadingNumber(first(["DATE", "YEAR"]))
+        info.musicBrainzAlbumID = first(["MUSICBRAINZ_ALBUMID"])
+        return info
     }
 }
 

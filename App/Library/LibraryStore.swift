@@ -62,7 +62,7 @@ final class LibraryStore {
 
     nonisolated private static var cacheURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("library-cache-v2.json")  // v2: adds MusicBrainz IDs, forces one re-read
+            .appendingPathComponent("library-cache-v3.json")  // v3: reads Opus tags, forces one re-read
     }
 
     nonisolated static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "mp4", "aac", "alac", "flac", "opus", "wav", "aif", "aiff", "caf"]
@@ -479,6 +479,7 @@ final class LibraryStore {
     private nonisolated static func group(_ tracks: [Track], root: URL, merges: AlbumMerges)
         -> (albums: [Album], items: [LibraryItem], artists: [ArtistEntry], keys: [String: String]) {
         let rootPath = root.standardizedFileURL.path
+        let importedPath = root.appendingPathComponent("Imported", isDirectory: true).standardizedFileURL.path
         let audioPerFolder = Dictionary(grouping: tracks, by: { $0.folder.standardizedFileURL.path }).mapValues(\.count)
 
         var albumTracks: [String: [Track]] = [:]
@@ -487,12 +488,20 @@ final class LibraryStore {
 
         for track in tracks {
             let folderPath = track.folder.standardizedFileURL.path
-            if let album = track.album?.trimmingCharacters(in: .whitespaces), !album.isEmpty {
-                let owner = (track.albumArtist?.lowercased()).map { "artist:" + $0 } ?? "folder:" + folderPath
+            if let album = track.album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty {
+                let albumArtist = track.albumArtist?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let owner: String
+                if let albumArtist, !albumArtist.isEmpty {
+                    owner = "artist:" + albumArtist.lowercased()
+                } else if folderPath == importedPath {
+                    owner = "artist:" + track.artist.lowercased()
+                } else {
+                    owner = "folder:" + folderPath
+                }
                 let key = owner + "|" + album.lowercased()
                 albumTracks[key, default: []].append(track)
                 albumTitles[key] = album
-            } else if folderPath != rootPath, (audioPerFolder[folderPath] ?? 0) >= 2 {
+            } else if folderPath != rootPath, folderPath != importedPath, (audioPerFolder[folderPath] ?? 0) >= 2 {
                 let key = "folder:" + folderPath
                 albumTracks[key, default: []].append(track)
                 albumTitles[key] = track.folder.lastPathComponent
